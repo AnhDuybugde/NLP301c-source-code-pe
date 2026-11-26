@@ -18,11 +18,11 @@ python -c "import nltk; nltk.download(['punkt', 'punkt_tab', 'stopwords', 'wordn
 **code suggestion:**
 Ctrl shift p + Preferences: Open User Settings
 offf add them:
-    "editor.quickSuggestions": {
-        "other": "off",
-        "comments": "off",
-        "strings": "off"
-    },
-    "editor.wordBasedSuggestions": "off",
-    "editor.parameterHints.enabled": false,
-    "editor.inlineSuggest.enabled": false
+"editor.quickSuggestions": {
+    "other": "off",
+    "comments": "off",
+    "strings": "off"
+},
+"editor.wordBasedSuggestions": "off",
+"editor.parameterHints.enabled": false,
+"editor.inlineSuggest.enabled": false
