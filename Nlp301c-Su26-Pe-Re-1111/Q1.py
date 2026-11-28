@@ -16,9 +16,29 @@ Sentence 1: "I love natural language processing"
 Sentence 2: "I love language models"
 Output: 0.50
 """
+import re
 
 def jaccard_similarity(sentence1, sentence2):
-    
+    def tokenize(sentence):
+        # cleaned
+        sentence = re.sub(r'[^\w\s]', '', sentence.lower())
+
+        # split
+        token = sentence.split()
+        return token 
+
+    unique_token1 = set(tokenize(sentence1))
+    unique_token2 = set(tokenize(sentence2))
+
+    intersection = unique_token1 & unique_token2
+    union = unique_token1 | unique_token2
+
+    if not union:
+        similarity = 0.0
+    else:
+        similarity = len(intersection) / len(union)
+
+    return round(similarity, 2)
 
 if __name__ == "__main__":
     s1 = "I love natural language processing"
