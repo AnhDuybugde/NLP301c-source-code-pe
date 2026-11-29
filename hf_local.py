@@ -17,7 +17,13 @@ import transformers.utils
 # Tắt Triton kernel để dùng PyTorch thuần (tránh lỗi thiếu python3.12-dev / Python.h khi compile Triton)
 transformers.utils.is_triton_available = lambda *args, **kwargs: False
 
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+from transformers import (
+    AutoModelForCausalLM,
+    AutoTokenizer,
+    BitsAndBytesConfig,
+    DynamicCache,
+    RepetitionPenaltyLogitsProcessor,
+)
 
 MODEL_ID = "LiquidAI/LFM3-1.7B"
 
@@ -57,10 +63,24 @@ print(f"[*] Load model xong trong {load_time:.2f}s | VRAM đang dùng: {vram_all
 
 # 2. Nội dung đề bài / yêu cầu
 prompt = """
-Write a python program that takes a sentence as input 
-and outputs the longest word in the sentence.
+Question 2: (2 marks)
+
+Write a program that extracts all unique usernames mentioned in a chat message.
+Rules:
+- A username starts with @
+- Only letters and digits are allowed after @
+- The returned usernames should not include the @ symbol
+- Preserve the order of appearance
+- Do not include duplicates
+
+Input: A string containing chat messages.
+Desired Output: A list of usernames.
+
+Example:
+Input:"Thanks @alice for the update. Please confirm with @bob and @alice tomorrow."
+Output:['alice', 'bob']
+
 Only output the python code without explanation.
-A function should be named longest_word(sentence) and return the longest word.
 """
 
 # 3. Format prompt theo chuẩn Chat Template
@@ -68,27 +88,45 @@ messages = [
     {"role": "system", "content": "You are an expert Python programming assistant."},
     {"role": "user", "content": prompt}
 ]
-text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+text = tokenizer.apply_chat_template(
+    messages, tokenize=False, add_generation_prompt=True,
+    enable_thinking=False  # Tắt chế độ suy luận <think> để model trả code ngay
+)
+
+# Mở sẵn khối code để model viết code ngay (tắt thinking thôi thì nó vẫn giải thích dài dòng)
+CODE_START = "```python\n"
+text += CODE_START
 
 # 4. Sinh kết quả
 model_inputs = tokenizer([text], return_tensors="pt").to("cuda")
 
 print("[*] Đang giải đề trên GPU...")
 t_gen_start = time.time()
+# Không dùng model.generate(): với LFM3 trên bản transformers này, generate() + cache
+# cho ra văn bản rác, còn use_cache=False thì rất chậm. Tự lặp từng token chạy đúng và nhanh.
+MAX_NEW_TOKENS = 1024
+penalty = RepetitionPenaltyLogitsProcessor(penalty=1.05)
+cache = DynamicCache(config=model.config)
+generated_ids = model_inputs.input_ids
+next_input = generated_ids
 with torch.no_grad():
-    generated_ids = model.generate(
-        **model_inputs,
-        max_new_tokens=512,
-        do_sample=False,
-        use_cache=False,       # Tránh lỗi conv_state cache của LFM3 trên transformers 5.24
-        repetition_penalty=1.05
-    )
+    for _ in range(MAX_NEW_TOKENS):
+        logits = model(input_ids=next_input, past_key_values=cache, use_cache=True).logits[:, -1, :]
+        next_input = penalty(generated_ids, logits.float()).argmax(dim=-1, keepdim=True)
+        generated_ids = torch.cat([generated_ids, next_input], dim=-1)
+        if next_input.item() == tokenizer.eos_token_id:
+            break
+        # Dừng ngay khi khối code được đóng bằng ```
+        new_text = tokenizer.decode(generated_ids[0, model_inputs.input_ids.shape[1]:])
+        if "\n```" in new_text:
+            break
 gen_time = time.time() - t_gen_start
 
 input_len = model_inputs.input_ids.shape[1]
 response_ids = generated_ids[0][input_len:]
 num_tokens = len(response_ids)
 output_text = tokenizer.decode(response_ids, skip_special_tokens=True)
+output_text = output_text.split("\n```")[0]  # Chỉ giữ phần code
 
 peak_vram = torch.cuda.max_memory_allocated() / (1024 ** 2)
 tok_per_sec = num_tokens / gen_time if gen_time > 0 else 0
